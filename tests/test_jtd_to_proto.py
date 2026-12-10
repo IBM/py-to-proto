@@ -896,6 +896,26 @@ def test_custom_field_number(temp_dpool):
     assert descriptor.fields_by_name["foo"].number == field_number
 
 
+def test_custom_field_number_after_sequential_field(temp_dpool):
+    """Test that a field without a custom field number does not take a number
+    that a later field names in its metadata
+    """
+    descriptor = jtd_to_proto(
+        name="CustomFldNumOrder",
+        package="foo.bar",
+        jtd_def={
+            "properties": {
+                "foo": {"type": "string"},
+                "bar": {"type": "int32", "metadata": {"field_number": 1}},
+            }
+        },
+        validate_jtd=True,
+        descriptor_pool=temp_dpool,
+    )
+    assert descriptor.fields_by_name["foo"].number == 2
+    assert descriptor.fields_by_name["bar"].number == 1
+
+
 ## Error Cases #################################################################
 
 

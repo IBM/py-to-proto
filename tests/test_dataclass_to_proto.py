@@ -686,6 +686,101 @@ def test_dataclass_to_proto_custom_field_numbers(temp_dpool):
     assert foostr_fld.containing_oneof is oneof_desc
 
 
+def test_dataclass_to_proto_field_number_after_oneof(temp_dpool):
+    """Make sure that a oneof without field numbers does not take a number that
+    a later field names for itself (#58)
+    """
+
+    @dataclass
+    class Foo:
+        bar: Annotated[bool, FieldNumber(1)]
+        foo: Union[bool, str]
+        baz: Annotated[bool, FieldNumber(2)]
+
+    desc = dataclass_to_proto("foo.bar", Foo, descriptor_pool=temp_dpool)
+    assert [(fld.name, fld.number) for fld in desc.fields] == [
+        ("bar", 1),
+        ("foo_bool", 3),
+        ("foo_str", 4),
+        ("baz", 2),
+    ]
+
+
+def test_dataclass_to_proto_field_number_after_plain_field(temp_dpool):
+    """Make sure that a plain field without a field number does not take a
+    number that a later field names for itself
+    """
+
+    @dataclass
+    class Foo:
+        bar: Annotated[bool, FieldNumber(1)]
+        foo: str
+        baz: Annotated[bool, FieldNumber(2)]
+
+    desc = dataclass_to_proto("foo.bar", Foo, descriptor_pool=temp_dpool)
+    assert [(fld.name, fld.number) for fld in desc.fields] == [
+        ("bar", 1),
+        ("foo", 3),
+        ("baz", 2),
+    ]
+
+
+def test_dataclass_to_proto_field_number_lower_than_sequential(temp_dpool):
+    """Make sure that a field number lower than the sequential numbers is not
+    reused by the fields before it
+    """
+
+    @dataclass
+    class Foo:
+        foo: str
+        bar: str
+        baz: Annotated[bool, FieldNumber(1)]
+
+    desc = dataclass_to_proto("foo.bar", Foo, descriptor_pool=temp_dpool)
+    assert [(fld.name, fld.number) for fld in desc.fields] == [
+        ("foo", 2),
+        ("bar", 3),
+        ("baz", 1),
+    ]
+
+
+def test_dataclass_to_proto_sequential_field_numbers_unchanged(temp_dpool):
+    """Make sure that messages that already built keep the same field numbers.
+    Changing them would break wire compatibility with existing data.
+    """
+
+    @dataclass
+    class AllSequential:
+        foo: int
+        bar: Union[bool, str]
+        baz: List[str]
+        bat: Dict[str, int]
+        biz: str = "default"
+
+    desc = dataclass_to_proto("foo.bar", AllSequential, descriptor_pool=temp_dpool)
+    assert [(fld.name, fld.number) for fld in desc.fields] == [
+        ("foo", 1),
+        ("bar_bool", 2),
+        ("bar_str", 3),
+        ("baz", 4),
+        ("bat", 5),
+        ("biz", 6),
+    ]
+
+    @dataclass
+    class SomeExplicit:
+        foo: str
+        bar: Annotated[bool, FieldNumber(10)]
+        baz: str
+
+    desc = dataclass_to_proto("foo.bar", SomeExplicit, descriptor_pool=temp_dpool)
+    assert [(fld.name, fld.number) for fld in desc.fields] == [
+        ("foo", 1),
+        ("bar", 10),
+        ("baz", 3),
+    ]
+
+
 def test_dataclass_to_proto_optional_fields(temp_dpool):
     """Make sure that an optional field (with a default value) is handled with a
     true optional (local oneof)
@@ -826,6 +921,20 @@ def test_dataclass_to_proto_conflicting_annotations():
 
     with pytest.raises(ValueError):
         dataclass_to_proto("foo.bar", Foo)
+
+
+def test_dataclass_to_proto_duplicate_field_numbers(temp_dpool):
+    """Make sure that two fields naming the same field number still raise an
+    error instead of one of them being moved
+    """
+
+    @dataclass
+    class Foo:
+        foo: Annotated[int, FieldNumber(1)]
+        bar: Annotated[int, FieldNumber(1)]
+
+    with pytest.raises(TypeError, match="duplicate field number"):
+        dataclass_to_proto("foo.bar", Foo, descriptor_pool=temp_dpool)
 
 
 def test_dataclass_to_proto_invalid_field_number():

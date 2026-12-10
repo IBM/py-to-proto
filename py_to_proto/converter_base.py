@@ -416,10 +416,41 @@ class ConverterBase(Generic[T], abc.ABC):
         message_name = to_upper_camel(name)
         log.debug("Message name: %s", message_name)
 
+        # Collect the numbers that fields name for themselves before numbering
+        # anything. A field without its own number then skips these, so it
+        # cannot take a number that a later field names (#58). If nothing
+        # collides, every field keeps the number it had before.
+        message_fields = list(message_fields)
+        used_numbers = set()
+        for _, field_def in message_fields:
+            oneof_fields = self.get_oneof_fields(field_def)
+            for _, numbered_def in oneof_fields or [(None, field_def)]:
+                # An explicit number is the same at any position
+                field_number = self.get_field_number(0, numbered_def)
+                if field_number == self.get_field_number(1, numbered_def):
+                    used_numbers.add(field_number)
+
+        def next_field_number(num_fields: int, field_def: Any) -> int:
+            """Get the field's number. A sequential number moves past numbers
+            that are already used. An explicit number stays as it is.
+            """
+            next_number = num_fields + 1
+            while next_number in used_numbers:
+                next_number += 1
+            field_number = self.get_field_number(next_number - 1, field_def)
+            used_numbers.add(field_number)
+            return field_number
+
         for field_name, field_def in message_fields:
-            field_number = self.get_field_number(len(field_descriptors), field_def)
+            # A oneof has no number of its own. Each field in it gets one below.
+            oneof_fields = self.get_oneof_fields(field_def)
+            field_number = (
+                None
+                if oneof_fields
+                else next_field_number(len(field_descriptors), field_def)
+            )
             log.debug2(
-                "Handling field [%s.%s] (%d)",
+                "Handling field [%s.%s] (%s)",
                 message_name,
                 field_name,
                 field_number,
@@ -438,7 +469,6 @@ class ConverterBase(Generic[T], abc.ABC):
                 field_kwargs["label"] = _descriptor.FieldDescriptor.LABEL_REPEATED
 
             # If the field is a oneof, handle it as such
-            oneof_fields = self.get_oneof_fields(field_def)
             if oneof_fields:
                 log.debug2("Handling oneof field %s", field_name)
                 nested_results = [
@@ -451,7 +481,7 @@ class ConverterBase(Generic[T], abc.ABC):
                         ),
                         {
                             "oneof_index": len(nested_oneofs),
-                            "number": self.get_field_number(
+                            "number": next_field_number(
                                 len(field_descriptors) + oneof_field_idx,
                                 oneof_field_def,
                             ),
