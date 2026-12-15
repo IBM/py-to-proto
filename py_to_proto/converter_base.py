@@ -462,7 +462,7 @@ class ConverterBase(Generic[T], abc.ABC):
                 else next_field_number(len(field_descriptors), field_def)
             )
             log.debug2(
-                "Handling field [%s.%s] (%s)",
+                "Handling field [%s.%s] (%d)",
                 message_name,
                 field_name,
                 field_number,
