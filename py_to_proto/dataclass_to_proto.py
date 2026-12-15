@@ -223,22 +223,17 @@ class DataclassConverter(ConverterBase):
 
     ## Fields ##
 
-    def get_field_number(
+    def get_defined_field_number(
         self,
-        num_fields: int,
         field_def: Union[dataclasses.Field, type],
-    ) -> int:
-        """From the given field definition and index, get the proto field number
-        from any metadata in the field definition and fall back to the next
-        sequential value
+    ) -> Optional[int]:
+        """Get the proto field number from a FieldNumber annotation on the
+        field, or None if the field does not have one
         """
         field_type = (
             field_def.type if isinstance(field_def, dataclasses.Field) else field_def
         )
-        field_num = self._get_unique_annotation(field_type, FieldNumber)
-        if field_num is not None:
-            return field_num
-        return num_fields + 1
+        return self._get_unique_annotation(field_type, FieldNumber)
 
     def get_oneof_fields(
         self, field_def: dataclasses.Field

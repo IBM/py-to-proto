@@ -18,6 +18,7 @@ import pytest
 from py_to_proto.compat import is_field_repeated
 from py_to_proto.dataclass_to_proto import (
     Annotated,
+    DataclassConverter,
     FieldNumber,
     OneofField,
     dataclass_to_proto,
@@ -742,6 +743,24 @@ def test_dataclass_to_proto_field_number_lower_than_sequential(temp_dpool):
         ("bar", 3),
         ("baz", 1),
     ]
+
+
+def test_dataclass_get_field_number_default(temp_dpool):
+    """Make sure that the base class get_field_number uses a defined
+    FieldNumber and otherwise falls back to the next sequential number
+    """
+
+    @dataclass
+    class Foo:
+        foo: Annotated[str, FieldNumber(7)]
+        bar: str
+
+    converter = DataclassConverter(Foo, "foo.bar", descriptor_pool=temp_dpool)
+    fields = Foo.__dataclass_fields__
+    assert converter.get_defined_field_number(fields["foo"]) == 7
+    assert converter.get_defined_field_number(fields["bar"]) is None
+    assert converter.get_field_number(0, fields["foo"]) == 7
+    assert converter.get_field_number(1, fields["bar"]) == 2
 
 
 def test_dataclass_to_proto_sequential_field_numbers_unchanged(temp_dpool):

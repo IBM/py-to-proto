@@ -195,11 +195,11 @@ class JTDConverter(ConverterBase):
 
     ## Fields ##
 
-    def get_field_number(self, num_fields: int, field_def: _JtdDefType) -> int:
-        """If the field has a metadata field "field_number" use that, otherwise,
-        use the next field number sequentially
+    def get_defined_field_number(self, field_def: _JtdDefType) -> Optional[int]:
+        """If the field has a metadata field "field_number" return it, otherwise
+        return None
         """
-        return field_def.get("metadata", {}).get("field_number", num_fields + 1)
+        return field_def.get("metadata", {}).get("field_number")
 
     def get_oneof_fields(
         self, field_def: _JtdDefType

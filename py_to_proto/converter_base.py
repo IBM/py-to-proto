@@ -187,8 +187,20 @@ class ConverterBase(Generic[T], abc.ABC):
     ## Fields ##
 
     @abc.abstractmethod
+    def get_defined_field_number(self, field_def: Any) -> Optional[int]:
+        """If the given field definition sets its own proto field number,
+        return it. Otherwise return None.
+        """
+
     def get_field_number(self, num_fields: int, field_def: Any) -> int:
-        """From the given field definition and index, get the proto field number"""
+        """From the given field definition and index, get the proto field number.
+        A number set on the field definition is used as is. Otherwise fall back
+        to the next sequential value.
+        """
+        field_number = self.get_defined_field_number(field_def)
+        if field_number is not None:
+            return field_number
+        return num_fields + 1
 
     @abc.abstractmethod
     def get_oneof_fields(self, field_def: Any) -> Optional[Iterable[Tuple[str, Any]]]:
@@ -425,20 +437,20 @@ class ConverterBase(Generic[T], abc.ABC):
         for _, field_def in message_fields:
             oneof_fields = self.get_oneof_fields(field_def)
             for _, numbered_def in oneof_fields or [(None, field_def)]:
-                # An explicit number is the same at any position
-                field_number = self.get_field_number(0, numbered_def)
-                if field_number == self.get_field_number(1, numbered_def):
+                field_number = self.get_defined_field_number(numbered_def)
+                if field_number is not None:
                     used_numbers.add(field_number)
 
         def next_field_number(num_fields: int, field_def: Any) -> int:
-            """Get the field's number. A sequential number moves past numbers
-            that are already used. An explicit number stays as it is.
+            """Get the field's number. An explicit number stays as it is. A
+            sequential number moves past numbers that are already used.
             """
-            next_number = num_fields + 1
-            while next_number in used_numbers:
-                next_number += 1
-            field_number = self.get_field_number(next_number - 1, field_def)
-            used_numbers.add(field_number)
+            field_number = self.get_defined_field_number(field_def)
+            if field_number is None:
+                field_number = num_fields + 1
+                while field_number in used_numbers:
+                    field_number += 1
+                used_numbers.add(field_number)
             return field_number
 
         for field_name, field_def in message_fields:
