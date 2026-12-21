@@ -12,6 +12,7 @@ import pytest
 
 # Local
 from py_to_proto.compat import is_field_optional, is_field_repeated
+from py_to_proto.descriptor_to_message_class import descriptor_to_message_class
 from py_to_proto.json_to_service import json_to_service
 from py_to_proto.jtd_to_proto import jtd_to_proto
 from py_to_proto.utils import to_upper_camel
@@ -375,6 +376,101 @@ def test_jtd_to_proto_maps_to_primitives(temp_dpool):
     assert list(fields.keys()) == ["biz"]
     assert fields["biz"].type == fields["biz"].TYPE_MESSAGE
     assert is_field_repeated(fields["biz"])
+
+
+@pytest.mark.parametrize(
+    "key_type,proto_key_type",
+    [
+        ("boolean", FieldDescriptor.TYPE_BOOL),
+        ("int8", FieldDescriptor.TYPE_INT32),
+        ("int16", FieldDescriptor.TYPE_INT32),
+        ("int32", FieldDescriptor.TYPE_INT32),
+        ("uint32", FieldDescriptor.TYPE_UINT32),
+        ("int64", FieldDescriptor.TYPE_INT64),
+        ("uint64", FieldDescriptor.TYPE_UINT64),
+        ("string", FieldDescriptor.TYPE_STRING),
+    ],
+)
+def test_jtd_to_proto_maps_with_key_type(temp_dpool, key_type, proto_key_type):
+    """Ensure that a values schema with a key_type uses that proto type as the
+    map key, and that the default remains string
+    """
+    descriptor = jtd_to_proto(
+        "Foo",
+        "foo.bar",
+        {
+            "properties": {
+                "biz": {
+                    "values": {"type": "float32"},
+                    "key_type": key_type,
+                },
+            }
+        },
+        descriptor_pool=temp_dpool,
+    )
+    assert len(descriptor.nested_types) == 1
+    assert descriptor.nested_types[0].name == "BizEntry"
+    assert {field.name: field.type for field in descriptor.nested_types[0].fields} == {
+        "key": proto_key_type,
+        "value": FieldDescriptor.TYPE_FLOAT,
+    }
+    fields = dict(descriptor.fields_by_name)
+    assert fields["biz"].type == FieldDescriptor.TYPE_MESSAGE
+    assert is_field_repeated(fields["biz"])
+
+
+def test_jtd_to_proto_map_with_int_keys_round_trips(temp_dpool):
+    """Ensure a map keyed by int32 can be built into a message class, set, and
+    serialized and parsed back with its integer keys intact
+    """
+    descriptor = jtd_to_proto(
+        "Counts",
+        "foo.bar",
+        {
+            "properties": {
+                "counts": {"values": {"type": "string"}, "key_type": "int32"},
+            }
+        },
+        descriptor_pool=temp_dpool,
+        validate_jtd=True,
+    )
+    message_cls = descriptor_to_message_class(descriptor)
+    msg = message_cls(counts={1: "one", -7: "neg"})
+    parsed = message_cls.FromString(msg.SerializeToString())
+    assert dict(parsed.counts) == {1: "one", -7: "neg"}
+
+
+@pytest.mark.parametrize(
+    "key_type", ["float32", "float64", "bytes", "timestamp", "any", "not_a_type"]
+)
+def test_jtd_to_proto_map_with_bad_key_type(temp_dpool, key_type):
+    """Ensure a key_type that is not integral, boolean or string is rejected"""
+    with pytest.raises(ValueError):
+        jtd_to_proto(
+            "Foo",
+            "foo.bar",
+            {
+                "properties": {
+                    "biz": {"values": {"type": "int32"}, "key_type": key_type},
+                }
+            },
+            descriptor_pool=temp_dpool,
+        )
+
+
+def test_jtd_to_proto_map_with_non_string_key_type(temp_dpool):
+    """Ensure a key_type that is not a type name is rejected"""
+    with pytest.raises(ValueError):
+        jtd_to_proto(
+            "Foo",
+            "foo.bar",
+            {
+                "properties": {
+                    "biz": {"values": {"type": "int32"}, "key_type": 5},
+                }
+            },
+            descriptor_pool=temp_dpool,
+        )
 
 
 def test_jtd_to_proto_maps_to_objects(temp_dpool):

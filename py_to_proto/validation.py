@@ -214,11 +214,17 @@ def _is_valid_jtd_impl(
             return False
         return True
 
-    # Values (2.2.7)
-    if schema_keys == {"values"}:
+    # Values (2.2.7), optionally with a "key_type" naming the map key type
+    if schema_keys in ({"values"}, {"values", "key_type"}):
         values_val = schema["values"]
         if not _is_valid_jtd_impl(values_val, valid_types, definitions):
             log.debug4("Invalid jtd: Bad 'values' <%s>", values_val)
+            return False
+        if "key_type" in schema and (
+            not isinstance(schema["key_type"], str)
+            or schema["key_type"] not in valid_types
+        ):
+            log.debug4("Invalid jtd: Bad 'key_type' <%s>", schema["key_type"])
             return False
         return True
 
@@ -386,10 +392,18 @@ def _validate_jtd_impl(
             return False
         return True
 
-    # Values (3.3.7)
-    if schema_keys == {"values"}:
+    # Values (3.3.7), optionally with a "key_type" naming the map key type
+    if schema_keys in ({"values"}, {"values", "key_type"}):
         value_schema = schema["values"]
-        if not _is_string_key_dict(obj) or any(
+        if "key_type" in schema:
+            # is_valid_jtd has already checked that key_type names a known type
+            key_validator = type_validators[schema["key_type"]]
+            keys_valid = isinstance(obj, dict) and all(
+                key_validator(key) for key in obj
+            )
+        else:
+            keys_valid = _is_string_key_dict(obj)
+        if not keys_valid or any(
             not _validate_jtd_impl(entry, value_schema, type_validators, definitions)
             for entry in obj.values()
         ):
