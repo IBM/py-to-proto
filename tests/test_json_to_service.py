@@ -537,3 +537,85 @@ def test_multiple_rpcs_with_streaming(foo_message, bar_message, temp_dpool):
         for i, foo in enumerate(client.FooPredict(request_2)):
             assert foo.bar == 4950.0  # sum of range(100)
         assert i == 9
+
+
+def test_json_to_service_with_descriptors(temp_dpool, foo_message, bar_message):
+    """RPC input/output types may be descriptors or message classes (#25)."""
+    service_json = {
+        "service": {
+            "rpcs": [
+                {
+                    "name": "FooPredict",
+                    "input_type": foo_message.DESCRIPTOR,
+                    "output_type": bar_message,
+                }
+            ]
+        }
+    }
+    service = json_to_service(
+        package="foo.bar",
+        name="FooService",
+        json_service_def=service_json,
+        descriptor_pool=temp_dpool,
+    )
+    assert service.descriptor.name == "FooService"
+    method = service.descriptor.methods[0]
+    assert method.input_type.full_name == "foo.bar.Foo"
+    assert method.output_type.full_name == "foo.bar.Bar"
+
+
+def test_json_to_service_with_descriptor_from_other_pool(temp_dpool):
+    """A descriptor whose file is not in the pool is imported (#25)."""
+    # Third Party
+    from google.protobuf import descriptor_pool as _dp
+
+    other_pool = _dp.DescriptorPool()
+    other_foo = jtd_to_proto(
+        "OtherFoo",
+        "other.pkg",
+        {"properties": {"x": {"type": "int32"}}},
+        descriptor_pool=other_pool,
+    )
+    service_json = {
+        "service": {
+            "rpcs": [
+                {
+                    "name": "OtherPredict",
+                    "input_type": other_foo,
+                    "output_type": other_foo,
+                }
+            ]
+        }
+    }
+    service = json_to_service(
+        package="other.pkg",
+        name="OtherService",
+        json_service_def=service_json,
+        descriptor_pool=temp_dpool,
+    )
+    assert service.descriptor.methods[0].input_type.full_name == "other.pkg.OtherFoo"
+
+
+def test_json_to_service_with_descriptors_rejects_extra_keys(
+    temp_dpool, foo_message, bar_message
+):
+    """Descriptor types do not bypass validation of the rest of the def."""
+    service_json = {
+        "service": {
+            "bogus": 1,
+            "rpcs": [
+                {
+                    "name": "FooPredict",
+                    "input_type": foo_message.DESCRIPTOR,
+                    "output_type": bar_message.DESCRIPTOR,
+                }
+            ],
+        }
+    }
+    with pytest.raises(ValueError, match="Invalid service json"):
+        json_to_service(
+            package="foo.bar",
+            name="FooService",
+            json_service_def=service_json,
+            descriptor_pool=temp_dpool,
+        )

@@ -1,12 +1,12 @@
 # Standard
-from typing import Callable, Dict, List, Optional, Type
+from typing import Any, Callable, Dict, List, Optional, Type, Union
 import dataclasses
 import types
 
 # Third Party
 from google.protobuf import descriptor_pb2
 from google.protobuf import descriptor_pool as _descriptor_pool
-from google.protobuf.descriptor import MethodDescriptor, ServiceDescriptor
+from google.protobuf.descriptor import Descriptor, MethodDescriptor, ServiceDescriptor
 from google.protobuf.service_reflection import GeneratedServiceType
 import grpc
 
@@ -50,8 +50,11 @@ EXTENDED_TYPE_VALIDATORS = dict(
     bytes=lambda x: isinstance(x, bytes), **JTD_TYPE_VALIDATORS
 )
 
-# Python type hint equivalent of jtd service schema
-ServiceJsonType = Dict[str, Dict[str, List[Dict[str, str]]]]
+# Python type hint equivalent of jtd service schema. RPC input/output
+# types may be fully-qualified names, message descriptors, or generated
+# message classes (anything carrying a message ``DESCRIPTOR``).
+RpcTypeRef = Union[str, Descriptor, Type]
+ServiceJsonType = Dict[str, Dict[str, List[Dict[str, Any]]]]
 
 
 @dataclasses.dataclass
@@ -94,9 +97,15 @@ def json_to_service(
             - Client stub class
             - Servicer base class
     """
-    # Ensure we have a valid service spec
+    # Ensure we have a valid service spec. Descriptor references are
+    # normalized to their fully-qualified names first: the JTD schema
+    # describes the JSON form, where types are named by string.
     log.debug2("Validating service json")
-    if not validate_jtd(json_service_def, SERVICE_JTD_SCHEMA, EXTENDED_TYPE_VALIDATORS):
+    if not validate_jtd(
+        _normalize_service_def(json_service_def),
+        SERVICE_JTD_SCHEMA,
+        EXTENDED_TYPE_VALIDATORS,
+    ):
         raise ValueError("Invalid service json")
 
     # And descriptor pool
@@ -140,6 +149,73 @@ def json_to_service(
     )
 
 
+def _descriptor_of(value: Any) -> Optional[Descriptor]:
+    """Return the message descriptor carried by ``value``, if any."""
+    if isinstance(value, Descriptor):
+        return value
+    descriptor_attr = getattr(value, "DESCRIPTOR", None)
+    if isinstance(descriptor_attr, Descriptor):
+        return descriptor_attr
+    return None
+
+
+def _normalize_service_def(json_service_def: ServiceJsonType) -> ServiceJsonType:
+    """Copy the service def with descriptor RPC types replaced by names."""
+    try:
+        rpcs = json_service_def["service"]["rpcs"]
+    except (KeyError, TypeError):
+        return json_service_def
+    normalized_rpcs = []
+    for rpc_def in rpcs:
+        if not isinstance(rpc_def, dict):
+            return json_service_def
+        normalized = dict(rpc_def)
+        for key in ("input_type", "output_type"):
+            descriptor = _descriptor_of(normalized.get(key))
+            if descriptor is not None:
+                normalized[key] = descriptor.full_name
+        normalized_rpcs.append(normalized)
+    # Preserve any other keys so validation still rejects them.
+    normalized_service = dict(json_service_def["service"])
+    normalized_service["rpcs"] = normalized_rpcs
+    normalized_def = dict(json_service_def)
+    normalized_def["service"] = normalized_service
+    return normalized_def
+
+
+def _resolve_rpc_type(
+    value: RpcTypeRef,
+    descriptor_pool: _descriptor_pool.DescriptorPool,
+) -> Descriptor:
+    """Resolve an RPC input/output type reference to a descriptor.
+
+    Strings are looked up by fully-qualified name in the pool (the
+    original behavior). Descriptors and message classes are used
+    directly; if their file is not in the pool yet, it is copied in so
+    the service file can depend on it.
+    """
+    if isinstance(value, str):
+        return descriptor_pool.FindMessageTypeByName(value)
+    descriptor = _descriptor_of(value)
+    if descriptor is None:
+        raise ValueError(
+            f"RPC type must be a name, descriptor, or message class, got {value!r}"
+        )
+    if descriptor.file.pool is not descriptor_pool:
+        _add_file_and_dependencies(descriptor.file, descriptor_pool)
+        descriptor = descriptor_pool.FindMessageTypeByName(descriptor.full_name)
+    return descriptor
+
+
+def _add_file_and_dependencies(file_descriptor, descriptor_pool) -> None:
+    """Copy a file descriptor and its dependencies into the pool."""
+    for dependency in file_descriptor.dependencies:
+        _add_file_and_dependencies(dependency, descriptor_pool)
+    fd_proto = descriptor_pb2.FileDescriptorProto()
+    file_descriptor.CopyToProto(fd_proto)
+    safe_add_fd_to_pool(fd_proto, descriptor_pool)
+
+
 def _json_to_service_file_descriptor_proto(
     name: str,
     package: str,
@@ -155,11 +231,8 @@ def _json_to_service_file_descriptor_proto(
     json_service = json_service_def["service"]
     rpcs_def = json_service["rpcs"]
     for rpc_def in rpcs_def:
-        rpc_input_type = rpc_def["input_type"]
-        input_descriptor = descriptor_pool.FindMessageTypeByName(rpc_input_type)
-
-        rpc_output_type = rpc_def["output_type"]
-        output_descriptor = descriptor_pool.FindMessageTypeByName(rpc_output_type)
+        input_descriptor = _resolve_rpc_type(rpc_def["input_type"], descriptor_pool)
+        output_descriptor = _resolve_rpc_type(rpc_def["output_type"], descriptor_pool)
 
         method_descriptor_protos.append(
             descriptor_pb2.MethodDescriptorProto(
