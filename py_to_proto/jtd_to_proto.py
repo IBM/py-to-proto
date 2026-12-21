@@ -43,6 +43,16 @@ JTD_TO_PROTO_TYPES = {
     "bytes": _descriptor.FieldDescriptor.TYPE_BYTES,
 }
 
+# Proto types that are legal as a map<> key: integral, bool and string
+_MAP_KEY_PROTO_TYPES = {
+    _descriptor.FieldDescriptor.TYPE_INT32,
+    _descriptor.FieldDescriptor.TYPE_INT64,
+    _descriptor.FieldDescriptor.TYPE_UINT32,
+    _descriptor.FieldDescriptor.TYPE_UINT64,
+    _descriptor.FieldDescriptor.TYPE_BOOL,
+    _descriptor.FieldDescriptor.TYPE_STRING,
+}
+
 # Common type used everywhere for a JTD dict
 _JtdDefType = Dict[str, Union[dict, str]]
 
@@ -143,16 +153,32 @@ class JTDConverter(ConverterBase):
         self,
         entry: _JtdDefType,
     ) -> Optional[Tuple[int, ConverterBase.ConvertOutputTypes]]:
-        """Get the key and value types for a given map type"""
+        """Get the key and value types for a given map type
+
+        A values schema may carry an optional "key_type" naming the JTD type of
+        the map keys. It defaults to "string" when absent.
+        """
         values = entry.get("values")
         if values is not None:
-            string_type = self.type_mapping.get("string")
-            if string_type is None:
-                raise ValueError(
-                    "Provided type mapping has no key for 'string', so values maps cannot be used"
-                )
+            key_type = self._get_map_key_type(entry)
             val_type = self._convert(entry=values, name="value")
-            return (string_type, val_type)
+            return (key_type, val_type)
+
+    def _get_map_key_type(self, entry: _JtdDefType) -> int:
+        """Resolve the proto type used for a map's keys"""
+        key_type_name = entry.get("key_type", "string")
+        if not isinstance(key_type_name, str):
+            raise ValueError(f"Map key_type must be a type name, got {key_type_name!r}")
+        key_type = self.type_mapping.get(key_type_name)
+        if key_type is None:
+            raise ValueError(
+                f"Provided type mapping has no key for {key_type_name!r}, so it cannot be used as a map key"
+            )
+        if key_type not in _MAP_KEY_PROTO_TYPES:
+            raise ValueError(
+                f"Map key_type {key_type_name!r} must be an integral, boolean or string type"
+            )
+        return key_type
 
     ## Enums ##
 

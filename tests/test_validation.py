@@ -67,6 +67,8 @@ VALID_SCHEMAS = [
     },
     # Values
     {"values": {"type": "uint8"}},
+    {"values": {"type": "uint8"}, "key_type": "int32"},
+    {"values": {"type": "uint8"}, "key_type": "string"},
     # Discriminator
     {
         "discriminator": "event_type",
@@ -126,6 +128,8 @@ INVALID_SCHEMAS = [
     # Values
     {"values": True},
     {"values": {"type": "foo"}},
+    {"values": {"type": "uint8"}, "key_type": 5},
+    {"values": {"type": "uint8"}, "key_type": "foo"},
     # Discriminator
     {
         "discriminator": "event_type",
@@ -237,6 +241,9 @@ VALID_JTD = [
     # Values
     ({"foo": 123, "bar": -2}, {"values": {"type": "int32"}}),
     ({"foo": {"bar": -2}}, {"values": {"properties": {"bar": {"type": "int32"}}}}),
+    ({1: 123, 2: -2}, {"values": {"type": "int32"}, "key_type": "int32"}),
+    ({True: 1, False: 0}, {"values": {"type": "int32"}, "key_type": "boolean"}),
+    ({"foo": 123}, {"values": {"type": "int32"}, "key_type": "string"}),
     # Discriminator
     (
         {"key": "str", "val": "this is a test"},
@@ -347,6 +354,10 @@ INVALID_JTD = [
     # Values
     ({"foo": 123, "bar": "asdf"}, {"values": {"type": "int32"}}),
     ({"foo": {"bar": "test"}}, {"values": {"properties": {"bar": {"type": "int32"}}}}),
+    ({"1": 123}, {"values": {"type": "int32"}, "key_type": "int32"}),
+    ({1.5: 123}, {"values": {"type": "int32"}, "key_type": "int32"}),
+    ({1: 123}, {"values": {"type": "int32"}, "key_type": "string"}),
+    ([123], {"values": {"type": "int32"}, "key_type": "int32"}),
     # Discriminator
     (
         {"key": "str", "val": 123},
