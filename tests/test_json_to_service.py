@@ -9,13 +9,14 @@ import os
 import types
 
 # Third Party
+from google.protobuf import descriptor_pool as _descriptor_pool
 import grpc
 import pytest
 import tls_test_tools
 
 # Local
 from py_to_proto import descriptor_to_message_class
-from py_to_proto.json_to_service import GRPCService, json_to_service
+from py_to_proto.json_to_service import GRPCService, _resolve_rpc_type, json_to_service
 from py_to_proto.jtd_to_proto import jtd_to_proto
 
 ## Helpers #####################################################################
@@ -619,3 +620,73 @@ def test_json_to_service_with_descriptors_rejects_extra_keys(
             json_service_def=service_json,
             descriptor_pool=temp_dpool,
         )
+
+
+@pytest.mark.parametrize(
+    "service_json",
+    [
+        None,  # Not a dict
+        {},  # No "service"
+        {"service": {}},  # No "rpcs"
+        {"service": None},  # "service" is not a dict
+        {"service": {"rpcs": ["FooPredict"]}},  # RPC is not a dict
+        {"service": {"rpcs": None}},  # "rpcs" is not a list
+        {"service": {"rpcs": 1}},
+        {"service": {"rpcs": {}}},
+        {"service": {"rpcs": ""}},
+        {"service": {"rpcs": ()}},
+    ],
+)
+def test_json_to_service_malformed_def(service_json, temp_dpool):
+    """Defs that can't be normalized are still rejected by validation"""
+    with pytest.raises(ValueError, match="Invalid service json"):
+        json_to_service(
+            package="foo.bar",
+            name="FooService",
+            json_service_def=service_json,
+            descriptor_pool=temp_dpool,
+        )
+
+
+def test_json_to_service_with_descriptor_dependencies_from_other_pool(temp_dpool):
+    """Dependencies of a descriptor from another pool are imported too (#25)."""
+    other_pool = _descriptor_pool.DescriptorPool()
+    inner = jtd_to_proto(
+        "Inner",
+        "other.dep",
+        {"properties": {"x": {"type": "int32"}}},
+        descriptor_pool=other_pool,
+    )
+    outer = jtd_to_proto(
+        "Outer",
+        "other.pkg",
+        {"properties": {"inner": {"type": inner}}},
+        descriptor_pool=other_pool,
+    )
+    assert inner.file.name in [dep.name for dep in outer.file.dependencies]
+
+    service = json_to_service(
+        package="other.pkg",
+        name="OtherService",
+        json_service_def={
+            "service": {
+                "rpcs": [{"name": "Predict", "input_type": outer, "output_type": outer}]
+            }
+        },
+        descriptor_pool=temp_dpool,
+    )
+
+    input_type = service.descriptor.methods[0].input_type
+    assert input_type.full_name == "other.pkg.Outer"
+    assert input_type.fields_by_name["inner"].message_type is (
+        temp_dpool.FindMessageTypeByName("other.dep.Inner")
+    )
+
+
+@pytest.mark.parametrize("value", [None, 1, object()])
+def test_resolve_rpc_type_rejects_unsupported_values(value, temp_dpool):
+    """Anything but a name, descriptor, or message class is rejected. This is
+    tested directly since json_to_service validation rejects these values first.
+    """
+    with pytest.raises(ValueError, match="RPC type must be a name"):
+        _resolve_rpc_type(value, temp_dpool)

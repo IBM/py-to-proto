@@ -165,6 +165,8 @@ def _normalize_service_def(json_service_def: ServiceJsonType) -> ServiceJsonType
         rpcs = json_service_def["service"]["rpcs"]
     except (KeyError, TypeError):
         return json_service_def
+    if not isinstance(rpcs, list):
+        return json_service_def
     normalized_rpcs = []
     for rpc_def in rpcs:
         if not isinstance(rpc_def, dict):
